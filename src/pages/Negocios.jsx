@@ -107,11 +107,12 @@ export default function Negocios() {
   }
 
   const save = async (e) => {
-    const d = formData(e)
+    const d = formData(e, ['chicles_iniciales'])
     if (coordsEd) {
       d.lat = coordsEd[0]
       d.lng = coordsEd[1]
     }
+    d.chicles_iniciales = Math.max(0, parseInt(d.chicles_iniciales) || 0)
     const oldMaquinaId = ed?.id ? ed.maquina_id : null
     const newMaquinaId = d.maquina_id || null
 
@@ -215,6 +216,18 @@ export default function Negocios() {
               defaultValue={ed.fecha_instalacion || hoy()}
               required
             />
+            <Field
+              label="Chicles iniciales que dejas en la máquina"
+              name="chicles_iniciales"
+              type="number"
+              min="0"
+              defaultValue={ed.chicles_iniciales != null ? ed.chicles_iniciales : 300}
+              placeholder="Ej. 300 o 500"
+              required
+            />
+            <div style={{ gridColumn: '1 / -1', fontSize: '12px', color: '#64748b', marginTop: '-4px', marginBottom: '8px' }}>
+              💡 <b>Carga inicial:</b> Estos chicles se descontarán automáticamente del almacén como producto instalado en la chiclera.
+            </div>
             <div className="acts">
               <button>Guardar local</button>
               <button type="button" className="alt" onClick={() => { setEd(null); setCoordsEd(null); }}>
@@ -305,8 +318,8 @@ export default function Negocios() {
                     <span>• {rv.length} visitas</span>
                   </div>
                   <div className="business-meta-row" style={{ marginTop: '4px' }}>
-                    <span>Recaudado: <b>{money(recaudoTotal)}</b></span>
-                    <span>Mi neta: <b className="text-ok">{money(miNetaTotal)}</b></span>
+                    <span>🍬 Carga inicial: <b>{x.chicles_iniciales || 0} chicles</b></span>
+                    <span>• Recaudado: <b>{money(recaudoTotal)}</b></span>
                   </div>
                 </div>
 
@@ -343,6 +356,7 @@ export default function Negocios() {
                 <th>Teléfono</th>
                 <th>Dirección & Mapa</th>
                 <th>Máquina</th>
+                <th className="n">Carga Inicial</th>
                 <th className="n">% dueño</th>
                 <th className="n">Rendimiento</th>
                 <th className="n">Mi neta</th>
@@ -385,6 +399,9 @@ export default function Negocios() {
                       ) : (
                         <span className="pill warn">Sin máquina</span>
                       )}
+                    </td>
+                    <td className="n">
+                      <b>{x.chicles_iniciales || 0} u.</b>
                     </td>
                     <td className="n">{pctDueno(mesNegocio(x.fecha_instalacion))}%</td>
                     <td className="n">{money(sum(rv, 'recaudo'))}</td>

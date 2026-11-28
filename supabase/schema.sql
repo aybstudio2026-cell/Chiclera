@@ -24,6 +24,7 @@ create table chiclera.negocios (
   lng numeric(10,6),
   maquina_id uuid unique references chiclera.maquinas(id) on delete set null,
   fecha_instalacion date not null default current_date,
+  chicles_iniciales int not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -130,6 +131,10 @@ end $$;
 --
 -- 6) Para sincronizar la zona horaria del servidor de base de datos con Lima, Perú (UTC-5) y evitar desfaces después de las 7:00 PM:
 --    alter database postgres set timezone to 'America/Lima';
+--
+-- 7) Si ya tenías la base de datos y quieres agregar la columna de chicles iniciales al instalar una máquina:
+--    alter table chiclera.negocios add column if not exists chicles_iniciales int not null default 0;
+
 
 
 

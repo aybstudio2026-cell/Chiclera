@@ -7,7 +7,7 @@ import { CHICLES_BOLSA, COSTO_BOLSA, money, sum } from '../lib/calc'
 const COSTO_POR_CHICLE = COSTO_BOLSA / CHICLES_BOLSA // S/ 0.18 por chicle (bolsa de 500 a S/ 90)
 
 export default function Inventario() {
-  const c = useTable('compras'), r = useTable('revisiones'), m = useTable('maquinas')
+  const c = useTable('compras'), r = useTable('revisiones'), m = useTable('maquinas'), n = useTable('negocios')
   const [umbralMinimo, setUmbralMinimo] = useState(2) // 2 bolsas mínimo de seguridad
 
   const data = useMemo(() => {
@@ -21,9 +21,16 @@ export default function Inventario() {
     const bolsasCompradas = Number((chiclesComprados / CHICLES_BOLSA).toFixed(1))
     const totalInvertidoChicles = sum(comprasChicles, 'costo_total')
 
-    // 2. Total chicles salidos a máquinas (por revisiones)
+    // 2. Total chicles salidos del almacén a las máquinas:
+    // A) Carga inicial de chicles dejada en cada máquina al instalarla
+    const chiclesCargaInicial = sum(n.rows, 'chicles_iniciales')
+
+    // B) Reposiciones periódicas realizadas en las revisiones semanales
     const dineroInvertidoRevisiones = sum(r.rows, 'inversion_chicles')
-    const chiclesSalidos = Math.round(dineroInvertidoRevisiones / COSTO_POR_CHICLE)
+    const chiclesSalidosRevisiones = Math.round(dineroInvertidoRevisiones / COSTO_POR_CHICLE)
+
+    // Total de chicles que salieron del almacén
+    const chiclesSalidos = chiclesCargaInicial + chiclesSalidosRevisiones
 
     // 3. Stock físico en almacén (tu casa)
     const stockChicles = Math.max(0, chiclesComprados - chiclesSalidos)
@@ -33,7 +40,7 @@ export default function Inventario() {
     // 4. Máquinas activas en calle
     const maquinasActivas = m.rows.filter((x) => x.estado === 'instalada').length
     const promedioConsumoPorMaquina = maquinasActivas > 0 && r.rows.length > 0
-      ? Math.round(chiclesSalidos / r.rows.length)
+      ? Math.round(chiclesSalidosRevisiones / r.rows.length)
       : 60
 
     const bolsasNecesariasSiguienteRuta = Number(
@@ -44,6 +51,8 @@ export default function Inventario() {
       bolsasCompradas,
       chiclesComprados,
       totalInvertidoChicles,
+      chiclesCargaInicial,
+      chiclesSalidosRevisiones,
       chiclesSalidos,
       stockChicles,
       stockBolsas,
@@ -52,7 +61,7 @@ export default function Inventario() {
       promedioConsumoPorMaquina,
       bolsasNecesariasSiguienteRuta,
     }
-  }, [c.rows, r.rows, m.rows])
+  }, [c.rows, r.rows, m.rows, n.rows])
 
   const estadoStock = data.stockBolsas <= 1
     ? { nivel: 'critico', texto: '🔴 Stock Crítico — ¡Comprar ya!', color: '#ef4444' }
@@ -73,7 +82,7 @@ export default function Inventario() {
         </Link>
       }
     >
-      <Err e={c.error || r.error || m.error} />
+      <Err e={c.error || r.error || m.error || n.error} />
 
       {/* Tarjeta Principal de Almacén Visual */}
       <div className="card" style={{ background: 'linear-gradient(135deg, #ffffff 0%, #faf8ff 100%)', border: '1.5px solid var(--line)' }}>
@@ -140,6 +149,22 @@ export default function Inventario() {
                 background: estadoStock.color,
               }}
             />
+          </div>
+        </div>
+
+        {/* Desglose exacto de dónde están tus chicles */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
+          <div style={{ fontSize: '13px', color: '#475569' }}>
+            🛒 Total Comprados: <b>{data.chiclesComprados.toLocaleString()} u.</b>
+          </div>
+          <div style={{ fontSize: '13px', color: '#0369a1' }}>
+            🎰 Carga Inicial en Máquinas: <b>{data.chiclesCargaInicial.toLocaleString()} u.</b>
+          </div>
+          <div style={{ fontSize: '13px', color: '#b45309' }}>
+            🔄 Repuestos en Revisiones: <b>{data.chiclesSalidosRevisiones.toLocaleString()} u.</b>
+          </div>
+          <div style={{ fontSize: '13px', color: '#047857' }}>
+            🏠 Stock Real en Almacén: <b>{data.stockChicles.toLocaleString()} u.</b>
           </div>
         </div>
       </div>
