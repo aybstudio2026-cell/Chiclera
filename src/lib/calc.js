@@ -32,9 +32,11 @@ export const mesNegocio = (instalacion, fecha = hoy()) =>
 export const pctDueno = (mes) => (mes <= 1 ? 10 : mes === 2 ? 15 : 20)
 
 export function calcRevision(negocio, fecha, recaudo, inversion) {
-  const mes = mesNegocio(negocio.fecha_instalacion, fecha)
-  const porcentaje_dueno = pctDueno(mes)
+  const mes = mesNegocio(negocio?.fecha_instalacion || hoy(), fecha)
+  // Si el local es propio (máquina en casa / venta directa), la comisión a terceros es 0%
+  const porcentaje_dueno = negocio?.es_propio ? 0 : pctDueno(mes)
   const ganancia = recaudo - inversion
   const parte_dueno = Math.max(0, ganancia) * porcentaje_dueno / 100
-  return { mes, porcentaje_dueno, ganancia, parte_dueno, ganancia_neta: ganancia - parte_dueno }
+  const ganancia_neta = ganancia - parte_dueno
+  return { mes, porcentaje_dueno, ganancia, parte_dueno, ganancia_neta }
 }

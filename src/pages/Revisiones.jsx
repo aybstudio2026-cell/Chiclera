@@ -118,7 +118,7 @@ export default function Revisiones() {
           <div>
             <h3>📝 Registrar Recaudación Semanal</h3>
             <small className="sub-text">
-              {maq ? `Máquina ${maq.codigo}` : 'Sin máquina'} • Mes {calc.mes} del local ({calc.porcentaje_dueno}% para el dueño)
+              {maq ? `Máquina ${maq.codigo}` : 'Sin máquina'} • {neg.es_propio ? '🏠 Máquina Propia en Casa (100% ganancia para ti)' : `Mes ${calc.mes} del local (${calc.porcentaje_dueno}% para el dueño)`}
             </small>
           </div>
         </div>
@@ -203,8 +203,8 @@ export default function Revisiones() {
               <b>{money(calc.ganancia)}</b>
             </div>
             <div className="preview-stat">
-              <span>Comisión ({calc.porcentaje_dueno}%):</span>
-              <b style={{ color: 'var(--plum)' }}>{money(calc.parte_dueno)}</b>
+              <span>{neg.es_propio ? 'Comisión terceros:' : `Comisión (${calc.porcentaje_dueno}%):`}</span>
+              <b style={{ color: 'var(--plum)' }}>{neg.es_propio ? 'S/ 0.00 (0%)' : money(calc.parte_dueno)}</b>
             </div>
             <div className="preview-stat hot">
               <span>Mi Ganancia Neta:</span>
@@ -244,7 +244,9 @@ export default function Revisiones() {
                   <div className="history-card-header">
                     <div>
                       <b>📅 {x.fecha}</b>
-                      <span className="pill info" style={{ marginLeft: '8px' }}>{x.porcentaje_dueno}% dueño</span>
+                      <span className="pill info" style={{ marginLeft: '8px' }}>
+                        {x.porcentaje_dueno > 0 ? `${x.porcentaje_dueno}% dueño` : '🏠 100% Propio'}
+                      </span>
                     </div>
                     <button
                       type="button"

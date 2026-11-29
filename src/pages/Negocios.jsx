@@ -108,6 +108,7 @@ export default function Negocios() {
 
   const save = async (e) => {
     const d = formData(e, ['chicles_iniciales'])
+    d.es_propio = !!e.target.elements.es_propio?.checked
     if (coordsEd) {
       d.lat = coordsEd[0]
       d.lng = coordsEd[1]
@@ -174,6 +175,22 @@ export default function Negocios() {
             <Field label="Dueño o Encargado" name="dueno" defaultValue={ed.dueno || ''} placeholder="Ej. Luis Morales" required />
             <Field label="Teléfono (para llamar/WhatsApp)" name="telefono" type="tel" defaultValue={ed.telefono || ''} placeholder="987654321" />
             <Field label="Dirección escrita / Referencia" name="direccion" defaultValue={ed.direccion || ''} placeholder="Ej. Calle Los Pinos 234" />
+
+            {/* Opción de Máquina Propia en mi Casa */}
+            <div style={{ gridColumn: '1 / -1', background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: '12px', padding: '12px 14px', margin: '4px 0 8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', margin: 0, fontWeight: '700', color: '#166534', fontSize: '14px' }}>
+                <input
+                  type="checkbox"
+                  name="es_propio"
+                  defaultChecked={!!ed.es_propio}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#16a34a' }}
+                />
+                <span>🏠 Máquina propia en mi casa / Venta directa (0% comisión a terceros)</span>
+              </label>
+              <div style={{ fontSize: '12px', color: '#15803d', marginTop: '4px', marginLeft: '28px' }}>
+                Al marcar esto, el 100% de las monedas recaudadas serán ganancia neta para ti (no se descuenta porcentaje de dueño).
+              </div>
+            </div>
 
             {/* Selector interactivo de mapa */}
             <div className="location-picker-box">
@@ -259,7 +276,7 @@ export default function Negocios() {
           negociosFiltrados.map((x) => {
             const rv = revisionesPorNegocio.get(x.id) || []
             const maq = maquinasMap.get(x.maquina_id)
-            const comisionHoy = pctDueno(mesNegocio(x.fecha_instalacion))
+            const comisionHoy = x.es_propio ? 0 : pctDueno(mesNegocio(x.fecha_instalacion))
             const recaudoTotal = sum(rv, 'recaudo')
             const miNetaTotal = sum(rv, 'ganancia_neta')
             const savedCoords = (x.lat && x.lng) ? [Number(x.lat), Number(x.lng)] : getSavedCoords(x.id)
@@ -271,11 +288,16 @@ export default function Negocios() {
                     <h3 className="business-name">{x.negocio}</h3>
                     <div className="business-owner">👤 {x.dueno}</div>
                   </div>
-                  <div>
+                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                     {maq ? (
                       <span className="pill ok">Máq: {maq.codigo}</span>
                     ) : (
                       <span className="pill warn">Sin máquina</span>
+                    )}
+                    {x.es_propio && (
+                      <span className="pill ok" style={{ background: '#dcfce7', color: '#166534', border: '1px solid #86efac' }}>
+                        🏠 Propio (0%)
+                      </span>
                     )}
                   </div>
                 </div>
@@ -314,7 +336,7 @@ export default function Negocios() {
                   </div>
 
                   <div className="business-meta-row">
-                    <span>Comisión dueño hoy: <b>{comisionHoy}%</b></span>
+                    <span>Comisión dueño hoy: <b>{x.es_propio ? '0% (Propio 🏠)' : `${comisionHoy}%`}</b></span>
                     <span>• {rv.length} visitas</span>
                   </div>
                   <div className="business-meta-row" style={{ marginTop: '4px' }}>
@@ -403,7 +425,9 @@ export default function Negocios() {
                     <td className="n">
                       <b>{x.chicles_iniciales || 0} u.</b>
                     </td>
-                    <td className="n">{pctDueno(mesNegocio(x.fecha_instalacion))}%</td>
+                    <td className="n">
+                      <b>{x.es_propio ? '0% (Propio 🏠)' : `${pctDueno(mesNegocio(x.fecha_instalacion))}%`}</b>
+                    </td>
                     <td className="n">{money(sum(rv, 'recaudo'))}</td>
                     <td className="n text-ok">{money(sum(rv, 'ganancia_neta'))}</td>
                     <td className="acts">

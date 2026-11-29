@@ -280,9 +280,15 @@ export default function Liquidaciones() {
                     <td><b>{neg?.negocio || '—'}</b></td>
                     <td>{neg?.dueno || '—'}</td>
                     <td className="n">{money(x.recaudo)}</td>
-                    <td className="n">{x.porcentaje_dueno}%</td>
+                    <td className="n">
+                      {neg?.es_propio ? (
+                        <span className="pill ok" style={{ fontSize: '10.5px' }}>0% Propio</span>
+                      ) : (
+                        `${x.porcentaje_dueno}%`
+                      )}
+                    </td>
                     <td className="n" style={{ color: 'var(--plum)', fontWeight: '700' }}>
-                      {money(x.parte_dueno)}
+                      {neg?.es_propio ? 'S/ 0.00' : money(x.parte_dueno)}
                     </td>
                     <td className="n text-ok">
                       <b>{money(x.ganancia_neta)}</b>
