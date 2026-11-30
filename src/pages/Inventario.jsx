@@ -30,7 +30,10 @@ export default function Inventario() {
     const chiclesSalidosRevisiones = Math.round(dineroInvertidoRevisiones / COSTO_POR_CHICLE)
 
     // Total de chicles que salieron del almacén
-    const chiclesSalidos = chiclesCargaInicial + chiclesSalidosRevisiones
+    // C) Ventas directas (vecinos / en casa) sin máquina
+    const chiclesVentaDirecta = sum(c.rows.filter((x) => x.tipo === 'venta_directa'), 'unidades')
+
+    const chiclesSalidos = chiclesCargaInicial + chiclesSalidosRevisiones + chiclesVentaDirecta
 
     // 3. Stock físico en almacén (tu casa)
     const stockChicles = Math.max(0, chiclesComprados - chiclesSalidos)
@@ -53,6 +56,7 @@ export default function Inventario() {
       totalInvertidoChicles,
       chiclesCargaInicial,
       chiclesSalidosRevisiones,
+      chiclesVentaDirecta,
       chiclesSalidos,
       stockChicles,
       stockBolsas,
@@ -66,8 +70,8 @@ export default function Inventario() {
   const estadoStock = data.stockBolsas <= 1
     ? { nivel: 'critico', texto: '🔴 Stock Crítico — ¡Comprar ya!', color: '#ef4444' }
     : data.stockBolsas <= umbralMinimo
-    ? { nivel: 'alerta', texto: '🟡 Stock Justo — Comprar pronto', color: '#f59e0b' }
-    : { nivel: 'optimo', texto: '🟢 Stock Óptimo', color: '#10b981' }
+      ? { nivel: 'alerta', texto: '🟡 Stock Justo — Comprar pronto', color: '#f59e0b' }
+      : { nivel: 'optimo', texto: '🟢 Stock Óptimo', color: '#10b981' }
 
   // Alerta inteligente: ¿alcanza para la próxima ruta? (#5)
   const chiclesNecesariosRuta = data.maquinasActivas * data.promedioConsumoPorMaquina
@@ -162,6 +166,9 @@ export default function Inventario() {
           </div>
           <div style={{ fontSize: '13px', color: '#b45309' }}>
             🔄 Repuestos en Revisiones: <b>{data.chiclesSalidosRevisiones.toLocaleString()} u.</b>
+          </div>
+          <div style={{ fontSize: '13px', color: '#15803d' }}>
+            💵 Ventas Directas: <b>{data.chiclesVentaDirecta.toLocaleString()} u.</b>
           </div>
           <div style={{ fontSize: '13px', color: '#047857' }}>
             🏠 Stock Real en Almacén: <b>{data.stockChicles.toLocaleString()} u.</b>

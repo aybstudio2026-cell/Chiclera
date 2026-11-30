@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Page, Stat } from '../components'
-import { money, sum } from '../lib/calc'
+import { COSTO_UNITARIO_CHICLE, money, sum } from '../lib/calc'
 
 export default function Dashboard() {
   const m = useTable('maquinas'), n = useTable('negocios'), r = useTable('revisiones'), c = useTable('compras')
@@ -18,8 +18,11 @@ export default function Dashboard() {
     const recaudoTotal = sum(r.rows, 'recaudo')
     const inversionChicles = sum(r.rows, 'inversion_chicles')
     const parteDueno = sum(r.rows, 'parte_dueno')
-    const totalComprado = sum(c.rows, 'costo_total')
-    const balance = neta - totalComprado // Todo lo que gano menos todo lo que invierto
+    // Las ventas directas son ingresos, no gastos
+    const ventas = c.rows.filter((x) => x.tipo === 'venta_directa')
+    const totalComprado = sum(c.rows.filter((x) => x.tipo !== 'venta_directa'), 'costo_total')
+    const gananciaVentaDirecta = sum(ventas, 'costo_total') - sum(ventas, 'unidades') * COSTO_UNITARIO_CHICLE
+    const balance = neta + gananciaVentaDirecta - totalComprado // Todo lo que gano menos todo lo que invierto
 
     return {
       inst,
@@ -29,6 +32,7 @@ export default function Dashboard() {
       inversionChicles,
       parteDueno,
       totalComprado,
+      gananciaVentaDirecta,
       balance,
     }
   }, [m.rows, r.rows, c.rows])

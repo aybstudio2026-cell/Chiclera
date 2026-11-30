@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Field, Page, formData } from '../components'
-import { CHICLES_BOLSA, COSTO_BOLSA, COSTO_MAQUINA, hoy, money, sum } from '../lib/calc'
+import { CHICLES_BOLSA, COSTO_BOLSA, COSTO_MAQUINA, COSTO_UNITARIO_CHICLE, hoy, money, sum } from '../lib/calc'
 import { exportToExcel } from '../lib/exportExcel'
 
 const TIPOS_GASTO = [
@@ -12,6 +12,7 @@ const TIPOS_GASTO = [
   { id: 'accesorio', label: '⛓️ Cadena, candado y seguridad', icon: '⛓️', badge: 'warn' },
   { id: 'repuesto', label: '🔧 Repuesto o arreglo', icon: '🔧', badge: 'muted' },
   { id: 'otro', label: '🧾 Otro gasto operativo', icon: '🧾', badge: 'muted' },
+  { id: 'venta_directa', label: '💵 Venta directa (vecinos / en casa)', icon: '💵', badge: 'ok' },
 ]
 
 const nextCode = (rows) =>
@@ -94,6 +95,16 @@ export default function Compras() {
       payload.cantidad = bolsas
       payload.unidades = exactos
       payload.costo_total = costo
+    } else if (tipo === 'venta_directa') {
+      const chiclesVendidos = Number(d.get('chicles_vendidos')) || 0
+      const ingreso = Number(d.get('costo_total')) || 0
+      payload.codigo = null
+      payload.cantidad = chiclesVendidos
+      payload.unidades = chiclesVendidos
+      // costo_total negativo = ingreso (lo almacenamos negativo para diferenciarlo de gastos)
+      // En realidad lo guardamos POSITIVO pero lo tratamos como ingreso en el inventario
+      payload.costo_total = ingreso
+      payload.notas = d.get('notas') || ''
     } else {
       // envio, accesorio, repuesto, otro
       const costo = Number(d.get('costo_total')) || 0
@@ -119,7 +130,7 @@ export default function Compras() {
   // Métricas de resumen de gastos
   const stats = useMemo(() => {
     const rows = c.rows
-    const totalGastos = sum(rows, 'costo_total')
+    const totalGastos = sum(rows.filter((x) => x.tipo !== 'venta_directa'), 'costo_total')
     const gastoMaquinas = sum(rows.filter((x) => x.tipo === 'maquina'), 'costo_total')
     const comprasChicles = rows.filter((x) => x.tipo === 'chicles')
     const gastoChicles = sum(comprasChicles, 'costo_total')
@@ -128,9 +139,15 @@ export default function Compras() {
       const cant = Number(x.cantidad) || 0
       return acc + (cant > 50 ? cant : cant * CHICLES_BOLSA)
     }, 0)
-    const otrosGastos = sum(rows.filter((x) => !['maquina', 'chicles'].includes(x.tipo)), 'costo_total')
+    const otrosGastos = sum(rows.filter((x) => !['maquina', 'chicles', 'venta_directa'].includes(x.tipo)), 'costo_total')
 
-    return { totalGastos, gastoMaquinas, gastoChicles, totalChiclesComprados, otrosGastos }
+    // Ventas directas: son INGRESOS (no gastos). costo_total = dinero cobrado, unidades = chicles entregados
+    const ventas = rows.filter((x) => x.tipo === 'venta_directa')
+    const ingresoVentas = sum(ventas, 'costo_total')
+    const chiclesVendidos = sum(ventas, 'unidades')
+    const gananciaVentas = ingresoVentas - chiclesVendidos * COSTO_UNITARIO_CHICLE
+
+    return { totalGastos, gastoMaquinas, gastoChicles, totalChiclesComprados, otrosGastos, ingresoVentas, chiclesVendidos, gananciaVentas }
   }, [c.rows])
 
   // Lista filtrada
@@ -147,14 +164,17 @@ export default function Compras() {
     const headers = [
       { key: 'fecha', label: 'Fecha' },
       { key: 'tipo', label: 'Categoría', transform: (v) => TIPOS_GASTO.find((t) => t.id === v)?.label || v },
-      { key: 'detalle', label: 'Detalle / Concepto', transform: (_, r) => {
-        if (r.tipo === 'chicles') {
-          const u = r.unidades || (r.cantidad > 50 ? r.cantidad : r.cantidad * CHICLES_BOLSA)
-          return `${u} chicles (${r.cantidad} bolsas)`
+      {
+        key: 'detalle', label: 'Detalle / Concepto', transform: (_, r) => {
+          if (r.tipo === 'chicles') {
+            const u = r.unidades || (r.cantidad > 50 ? r.cantidad : r.cantidad * CHICLES_BOLSA)
+            return `${u} chicles (${r.cantidad} bolsas)`
+          }
+          if (r.tipo === 'maquina') return `Máquina ${r.codigo}`
+          if (r.tipo === 'venta_directa') return `${r.unidades || r.cantidad} chicles vendidos (ingreso)`
+          return r.codigo ? `Para máq. ${r.codigo}` : 'General'
         }
-        if (r.tipo === 'maquina') return `Máquina ${r.codigo}`
-        return r.codigo ? `Para máq. ${r.codigo}` : 'General'
-      }},
+      },
       { key: 'costo_total', label: 'Total Pagado (S/)', transform: (v) => Number(v || 0).toFixed(2) },
       { key: 'notas', label: 'Notas / Proveedor' },
     ]
@@ -202,6 +222,14 @@ export default function Compras() {
           <span>🚚 Envíos / Cadenas / Otros:</span>
           <b style={{ color: '#d97706' }}>{money(stats.otrosGastos)}</b>
         </div>
+        {stats.chiclesVendidos > 0 && (
+          <div className="ideas-summary-chip">
+            <span>💵 Ventas directas:</span>
+            <b style={{ color: '#059669' }}>
+              +{money(stats.ingresoVentas)} <small>({stats.chiclesVendidos.toLocaleString()} u. · ganancia {money(stats.gananciaVentas)})</small>
+            </b>
+          </div>
+        )}
       </div>
 
       {/* Formulario de Registro o Edición de Gasto */}
@@ -321,7 +349,36 @@ export default function Compras() {
           )}
 
           {/* 3. ENVÍOS, CADENAS, REPUESTOS U OTROS GASTOS */}
-          {!['maquina', 'chicles'].includes(tipo) && (
+          {tipo === 'venta_directa' && (
+            <div style={{ background: '#f0fdf4', padding: '14px', borderRadius: '12px', border: '1px solid #bbf7d0', marginBottom: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '10px' }}>
+                <Field
+                  label="Chicles entregados (unidades)"
+                  name="chicles_vendidos"
+                  type="number"
+                  min="1"
+                  defaultValue={ed?.unidades ?? ''}
+                  placeholder="Ej. 50"
+                  required
+                />
+                <Field
+                  label="Dinero cobrado (S/)"
+                  name="costo_total"
+                  type="number"
+                  step="0.01"
+                  defaultValue={ed?.costo_total ?? ''}
+                  placeholder="Ej. 50.00"
+                  required
+                />
+                <Field label="Fecha de la venta" name="fecha" type="date" defaultValue={ed?.fecha || hoy()} required />
+              </div>
+              <div style={{ fontSize: '12px', color: '#166534' }}>
+                💡 Suma a tu caja como <b>ingreso</b> y descuenta esos chicles de tu inventario, sin asociarlos a ninguna máquina.
+              </div>
+            </div>
+          )}
+
+          {!['maquina', 'chicles', 'venta_directa'].includes(tipo) && (
             <div style={{ background: '#fdf8f6', padding: '14px', borderRadius: '12px', border: '1px solid #fed7aa', marginBottom: '14px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '10px' }}>
                 <Field
@@ -354,27 +411,29 @@ export default function Compras() {
           {/* Campo de notas / detalle compartido */}
           <div style={{ marginBottom: '14px' }}>
             <Field
-              label={tipo === 'chicles' ? 'Notas o proveedor (opcional)' : 'Detalle o concepto del gasto'}
+              label={tipo === 'chicles' ? 'Notas o proveedor (opcional)' : tipo === 'venta_directa' ? 'Comprador / nota (opcional)' : 'Detalle o concepto del gasto'}
               name="notas"
               defaultValue={ed?.notas || ''}
               placeholder={
                 tipo === 'envio'
                   ? 'Ej. Envío de máquina por Shalom desde Lima a Trujillo'
                   : tipo === 'accesorio'
-                  ? 'Ej. Cadena acerada 1.5m + Candado Yale 50mm'
-                  : tipo === 'repuesto'
-                  ? 'Ej. Cambio de cerradura tubular y 2 llaves'
-                  : tipo === 'chicles'
-                  ? 'Ej. Distribuidora Mayorista, lote con vencimiento 2027'
-                  : 'Ej. Pasajes, artículos de limpieza, etc.'
+                    ? 'Ej. Cadena acerada 1.5m + Candado Yale 50mm'
+                    : tipo === 'repuesto'
+                      ? 'Ej. Cambio de cerradura tubular y 2 llaves'
+                      : tipo === 'venta_directa'
+                        ? 'Ej. Vecina Rosa, bolsa de 50 chicles'
+                        : tipo === 'chicles'
+                          ? 'Ej. Distribuidora Mayorista, lote con vencimiento 2027'
+                          : 'Ej. Pasajes, artículos de limpieza, etc.'
               }
-              required={!['maquina', 'chicles'].includes(tipo)}
+              required={!['maquina', 'chicles', 'venta_directa'].includes(tipo)}
             />
           </div>
 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <button type="submit" className="btn" style={{ fontWeight: '700' }}>
-              {ed ? '💾 Guardar Cambios' : '💸 Registrar Gasto'}
+              {ed ? '💾 Guardar Cambios' : tipo === 'venta_directa' ? '💵 Registrar Venta' : '💸 Registrar Gasto'}
             </button>
             {ed && (
               <button type="button" className="btn alt" onClick={cancelarEdicion}>
@@ -446,6 +505,8 @@ export default function Compras() {
                         </>
                       ) : x.tipo === 'maquina' ? (
                         <b>Máquina {x.codigo}</b>
+                      ) : x.tipo === 'venta_directa' ? (
+                        <b>{Number(x.unidades || x.cantidad || 0).toLocaleString()} chicles vendidos</b>
                       ) : (
                         <span>
                           {x.codigo ? <b>[Máq. {x.codigo}] </b> : ''}
@@ -454,11 +515,15 @@ export default function Compras() {
                       )}
                     </td>
                     <td className="n">
-                      <b style={{ color: 'var(--berry)' }}>{money(x.costo_total)}</b>
+                      {x.tipo === 'venta_directa' ? (
+                        <b style={{ color: '#059669' }}>+{money(x.costo_total)}</b>
+                      ) : (
+                        <b style={{ color: 'var(--berry)' }}>{money(x.costo_total)}</b>
+                      )}
                     </td>
                     <td>
                       <span style={{ fontSize: '12px', color: '#475569' }}>
-                        {x.tipo === 'chicles' || x.tipo === 'maquina' ? (x.notas || '—') : (x.codigo ? `Asignado a ${x.codigo}` : 'General')}
+                        {x.tipo === 'chicles' || x.tipo === 'maquina' || x.tipo === 'venta_directa' ? (x.notas || '—') : (x.codigo ? `Asignado a ${x.codigo}` : 'General')}
                       </span>
                     </td>
                     <td>
