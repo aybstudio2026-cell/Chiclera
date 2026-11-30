@@ -146,15 +146,15 @@ export default function Dashboard() {
         </div>
 
         <Stat
-          label="💵 Total Recaudado en Máquinas"
-          value={money(stats.recaudoTotal)}
-          sub={`${r.rows.length} visitas acumuladas`}
+          label="💵 Total Recaudado"
+          value={money(stats.recaudoTotal + stats.ingresoVentaDirecta)}
+          sub={`Máquinas ${money(stats.recaudoTotal)} (${r.rows.length} visitas) · Ventas directas ${money(stats.ingresoVentaDirecta)}`}
         />
 
         <Stat
           label="💸 Total Gastos e Inversión"
           value={money(stats.totalComprado)}
-          sub={`${c.rows.length} compras y gastos registrados`}
+          sub={`${c.rows.filter((x) => x.tipo !== 'venta_directa').length} compras y gastos registrados`}
         />
       </div>
 
