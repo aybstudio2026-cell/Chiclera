@@ -2,15 +2,16 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Page, Stat } from '../components'
-import { CHICLES_BOLSA, COSTO_BOLSA, money, sum } from '../lib/calc'
-
-const COSTO_POR_CHICLE = COSTO_BOLSA / CHICLES_BOLSA // S/ 0.18 por chicle (bolsa de 500 a S/ 90)
+import { CHICLES_BOLSA, calcCostoUnitarioChicle, money, sum } from '../lib/calc'
 
 export default function Inventario() {
   const c = useTable('compras'), r = useTable('revisiones'), m = useTable('maquinas'), n = useTable('negocios')
   const [umbralMinimo, setUmbralMinimo] = useState(2) // 2 bolsas mínimo de seguridad
 
   const data = useMemo(() => {
+    // Costo real promedio por chicle según compras históricas
+    const costoPorChicle = calcCostoUnitarioChicle(c.rows)
+
     // 1. Total chicles ingresados por compras (considera unidades exactas ej. 515 o bolsas estándar)
     const comprasChicles = c.rows.filter((x) => x.tipo === 'chicles')
     const chiclesComprados = comprasChicles.reduce((acc, x) => {
@@ -27,18 +28,24 @@ export default function Inventario() {
 
     // B) Reposiciones periódicas realizadas en las revisiones semanales
     const dineroInvertidoRevisiones = sum(r.rows, 'inversion_chicles')
-    const chiclesSalidosRevisiones = Math.round(dineroInvertidoRevisiones / COSTO_POR_CHICLE)
+    const chiclesSalidosRevisiones = Math.round(dineroInvertidoRevisiones / costoPorChicle)
 
-    // Total de chicles que salieron del almacén
     // C) Ventas directas (vecinos / en casa) sin máquina
-    const chiclesVentaDirecta = sum(c.rows.filter((x) => x.tipo === 'venta_directa'), 'unidades')
+    const chiclesVentaDirecta = c.rows
+      .filter((x) => x.tipo === 'venta_directa')
+      .reduce((acc, x) => acc + Number(x.unidades || x.cantidad || 0), 0)
 
-    const chiclesSalidos = chiclesCargaInicial + chiclesSalidosRevisiones + chiclesVentaDirecta
+    // D) Mermas / muestras
+    const chiclesMerma = c.rows
+      .filter((x) => x.tipo === 'merma')
+      .reduce((acc, x) => acc + Number(x.unidades || x.cantidad || 0), 0)
+
+    const chiclesSalidos = chiclesCargaInicial + chiclesSalidosRevisiones + chiclesVentaDirecta + chiclesMerma
 
     // 3. Stock físico en almacén (tu casa)
     const stockChicles = Math.max(0, chiclesComprados - chiclesSalidos)
     const stockBolsas = Number((stockChicles / CHICLES_BOLSA).toFixed(1))
-    const valorStock = stockChicles * COSTO_POR_CHICLE
+    const valorStock = stockChicles * costoPorChicle
 
     // 4. Máquinas activas en calle
     const maquinasActivas = m.rows.filter((x) => x.estado === 'instalada').length
@@ -51,12 +58,14 @@ export default function Inventario() {
     )
 
     return {
+      costoPorChicle,
       bolsasCompradas,
       chiclesComprados,
       totalInvertidoChicles,
       chiclesCargaInicial,
       chiclesSalidosRevisiones,
       chiclesVentaDirecta,
+      chiclesMerma,
       chiclesSalidos,
       stockChicles,
       stockBolsas,
@@ -136,7 +145,7 @@ export default function Inventario() {
             <div style={{ fontSize: '32px', fontFamily: 'Fredoka, sans-serif', color: '#047857', margin: '4px 0' }}>
               💵 {money(data.valorStock)}
             </div>
-            <small style={{ color: 'var(--mute)' }}>a costo de S/ 0.18 c/u</small>
+            <small style={{ color: 'var(--mute)' }}>a costo real prom. de S/ {data.costoPorChicle.toFixed(3)} c/u</small>
           </div>
         </div>
 
@@ -170,6 +179,11 @@ export default function Inventario() {
           <div style={{ fontSize: '13px', color: '#15803d' }}>
             💵 Ventas Directas: <b>{data.chiclesVentaDirecta.toLocaleString()} u.</b>
           </div>
+          {data.chiclesMerma > 0 && (
+            <div style={{ fontSize: '13px', color: '#b45309' }}>
+              🗑️ Mermas / Muestras: <b>{data.chiclesMerma.toLocaleString()} u.</b>
+            </div>
+          )}
           <div style={{ fontSize: '13px', color: '#047857' }}>
             🏠 Stock Real en Almacén: <b>{data.stockChicles.toLocaleString()} u.</b>
           </div>
@@ -202,10 +216,29 @@ export default function Inventario() {
           <div style={{ background: '#fff', padding: '14px', borderRadius: '12px', border: '1px solid var(--line)' }}>
             <div style={{ color: 'var(--mute)', fontSize: '12px' }}>Llevar contigo en ruta</div>
             <div style={{ fontSize: '20px', fontWeight: '700', color: 'var(--berry)' }}>
-              ~{Math.max(1, Math.ceil(data.bolsasNecesariasSiguienteRuta))} bolsa(s) ({data.maquinasActivas * data.promedioConsumoPorMaquina} chicles)
+              ~{Math.max(1, Math.ceil(data.bolsasNecesariasSiguienteRuta))} bolsa(s) ({chiclesNecesariosRuta} chicles)
             </div>
           </div>
         </div>
+
+        {data.maquinasActivas > 0 && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: '600',
+              background: stockSuficiente ? '#dcfce7' : '#fee2e2',
+              color: stockSuficiente ? '#166534' : '#991b1b',
+              border: `1px solid ${stockSuficiente ? '#86efac' : '#fca5a5'}`,
+            }}
+          >
+            {stockSuficiente
+              ? `✅ Stock suficiente para tu próxima ruta (te sobrarían ~${(data.stockChicles - chiclesNecesariosRuta).toLocaleString()} chicles).`
+              : `⚠️ Stock insuficiente para la próxima ruta: te faltan ~${(chiclesNecesariosRuta - data.stockChicles).toLocaleString()} chicles.`}
+          </div>
+        )}
       </div>
 
       {/* Historial de Compras de Bolsas */}

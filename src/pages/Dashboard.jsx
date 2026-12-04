@@ -2,52 +2,109 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Page, Stat } from '../components'
-import { money, sum } from '../lib/calc'
+import { calcCostoUnitarioChicle, mesActual, mesAnterior, money, sum } from '../lib/calc'
 
 export default function Dashboard() {
-  const m = useTable('maquinas'), n = useTable('negocios'), r = useTable('revisiones'), c = useTable('compras')
+  const m = useTable('maquinas'), n = useTable('negocios'), r = useTable('revisiones'), c = useTable('compras'), mant = useTable('mantenimientos')
   const [hoveredBar, setHoveredBar] = useState(null)
+  const [filtroMes, setFiltroMes] = useState('todos')
 
   const negociosMap = useMemo(() => new Map(n.rows.map((x) => [x.id, x.negocio])), [n.rows])
+  const negociosObjMap = useMemo(() => new Map(n.rows.map((x) => [x.id, x])), [n.rows])
+
+  const mesesDisponibles = useMemo(() => {
+    const s = new Set([
+      ...r.rows.map((x) => x.fecha?.slice(0, 7)),
+      ...c.rows.map((x) => x.fecha?.slice(0, 7)),
+      ...mant.rows.map((x) => x.fecha?.slice(0, 7)),
+    ].filter(Boolean))
+    return Array.from(s).sort((a, b) => b.localeCompare(a))
+  }, [r.rows, c.rows, mant.rows])
+
+  const matchMes = (fecha) => {
+    if (filtroMes === 'todos') return true
+    const ym = filtroMes === 'este_mes' ? mesActual() : filtroMes === 'mes_pasado' ? mesAnterior() : filtroMes
+    return Boolean(fecha?.startsWith(ym))
+  }
+
+  const rFiltradas = useMemo(() => r.rows.filter((x) => matchMes(x.fecha)), [r.rows, filtroMes])
+  const cFiltradas = useMemo(() => c.rows.filter((x) => matchMes(x.fecha)), [c.rows, filtroMes])
+  const mantFiltradas = useMemo(() => mant.rows.filter((x) => matchMes(x.fecha)), [mant.rows, filtroMes])
 
   const stats = useMemo(() => {
+    const costoUnitario = calcCostoUnitarioChicle(c.rows)
     const inst = m.rows.filter((x) => x.estado === 'instalada').length
     const costoMaq = sum(m.rows, 'costo')
-    const neta = sum(r.rows, 'ganancia_neta')
-    const recup = costoMaq > 0 ? (neta / costoMaq) * 100 : 0
-    const recaudoTotal = sum(r.rows, 'recaudo')
-    const inversionChicles = sum(r.rows, 'inversion_chicles')
-    const parteDueno = sum(r.rows, 'parte_dueno')
-    // Las ventas directas son ingresos, no gastos
-    const ventas = c.rows.filter((x) => x.tipo === 'venta_directa')
-    const totalComprado = sum(c.rows.filter((x) => x.tipo !== 'venta_directa'), 'costo_total')
-    // Ingreso completo: el costo de esos chicles ya está restado en totalComprado (compra de bolsas)
+    const neta = sum(rFiltradas, 'ganancia_neta')
+    const recaudoTotal = sum(rFiltradas, 'recaudo')
+    const inversionChicles = sum(rFiltradas, 'inversion_chicles')
+    const parteDueno = sum(rFiltradas, 'parte_dueno')
+    // Las ventas directas son ingresos, las mermas no suman gasto
+    const ventas = cFiltradas.filter((x) => x.tipo === 'venta_directa')
+    const gastosCompras = cFiltradas.filter((x) => !['venta_directa', 'merma'].includes(x.tipo))
+    const totalComprado = sum(gastosCompras, 'costo_total')
+    const costoMantenimiento = sum(mantFiltradas, 'costo')
+    const totalGastos = totalComprado + costoMantenimiento
     const ingresoVentaDirecta = sum(ventas, 'costo_total')
-    const balance = neta + ingresoVentaDirecta - totalComprado // Todo lo que gano menos todo lo que invierto
+    const chiclesVentaDirecta = ventas.reduce((acc, x) => acc + Number(x.unidades || x.cantidad || 0), 0)
+    const gananciaVentaDirecta = ingresoVentaDirecta - chiclesVentaDirecta * costoUnitario
+    const netaTotal = neta + gananciaVentaDirecta
+    const recup = costoMaq > 0 ? (netaTotal / costoMaq) * 100 : 0
+    // Flujo de caja real: dinero que entró (recaudo - comisiones + ventas directas) menos todo lo gastado (compras + mantenimiento)
+    const balance = (recaudoTotal - parteDueno) + ingresoVentaDirecta - totalGastos
+
+    // Pagos pendientes a dueños (siempre sobre el historial global)
+    const pendientesDueno = r.rows.filter((x) => !negociosObjMap.get(x.negocio_id)?.es_propio && x.pagado === false)
+    const montoPendienteDueno = sum(pendientesDueno, 'parte_dueno')
 
     return {
       inst,
       neta,
+      netaTotal,
+      gananciaVentaDirecta,
       recup,
       recaudoTotal,
       inversionChicles,
       parteDueno,
       totalComprado,
+      costoMantenimiento,
+      totalGastos,
+      cantGastos: gastosCompras.length,
       ingresoVentaDirecta,
       balance,
+      cantPendientesDueno: pendientesDueno.length,
+      montoPendienteDueno,
     }
-  }, [m.rows, r.rows, c.rows])
+  }, [m.rows, r.rows, rFiltradas, c.rows, cFiltradas, mantFiltradas, negociosObjMap])
+
+  // Alerta de locales flojos (instalados con 3+ visitas y promedio últimas 3 < S/ 25)
+  const localesFlojos = useMemo(() => {
+    const revPorNeg = new Map()
+    r.rows.forEach((rv) => {
+      if (!revPorNeg.has(rv.negocio_id)) revPorNeg.set(rv.negocio_id, [])
+      revPorNeg.get(rv.negocio_id).push(rv)
+    })
+    return n.rows
+      .filter((neg) => neg.maquina_id)
+      .map((neg) => {
+        const rv = [...(revPorNeg.get(neg.id) || [])].sort((a, b) => b.fecha.localeCompare(a.fecha))
+        if (rv.length < 3) return null
+        const prom = sum(rv.slice(0, 3), 'recaudo') / 3
+        return prom < 25 ? { neg, prom } : null
+      })
+      .filter(Boolean)
+  }, [n.rows, r.rows])
 
   // Últimas revisiones individuales para la tabla
   const ultimas = useMemo(
-    () => [...r.rows].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 7),
-    [r.rows]
+    () => [...rFiltradas].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 7),
+    [rFiltradas]
   )
 
   // AGRUPADO POR DÍA (FECHA) para el gráfico de barras: junta todo lo recaudado en el mismo día
   const chartData = useMemo(() => {
     const porFecha = new Map()
-    const sorted = [...r.rows].sort((a, b) => a.fecha.localeCompare(b.fecha))
+    const sorted = [...rFiltradas].sort((a, b) => a.fecha.localeCompare(b.fecha))
 
     sorted.forEach((item) => {
       const fecha = item.fecha
@@ -70,12 +127,12 @@ export default function Dashboard() {
       count: d.count,
       localesStr: d.locales.join(', '),
     }))
-  }, [r.rows, negociosMap])
+  }, [rFiltradas, negociosMap])
 
   // Ranking de negocios más rentables
   const rankingNegocios = useMemo(() => {
     const agrupado = new Map()
-    r.rows.forEach((rv) => {
+    rFiltradas.forEach((rv) => {
       const prev = agrupado.get(rv.negocio_id) || { recaudo: 0, neta: 0 }
       agrupado.set(rv.negocio_id, {
         recaudo: prev.recaudo + Number(rv.recaudo || 0),
@@ -98,7 +155,7 @@ export default function Dashboard() {
       lista: lista.sort((a, b) => b.neta - a.neta).slice(0, 5),
       maxNeta,
     }
-  }, [n.rows, r.rows])
+  }, [n.rows, rFiltradas])
 
   // Gráfico de Dona: Distribución del dinero
   const donutData = useMemo(() => {
@@ -122,13 +179,41 @@ export default function Dashboard() {
   const maxBarValue = Math.max(10, ...chartData.map((d) => Math.max(d.recaudo, d.neta)))
 
   return (
-    <Page title="Dashboard General">
-      <Err e={m.error || n.error || r.error || c.error} />
+    <Page
+      title="Dashboard General"
+      actions={
+        <select value={filtroMes} onChange={(e) => setFiltroMes(e.target.value)} style={{ fontWeight: '600' }} title="Filtrar métricas por mes">
+          <option value="todos">📅 Todo el historial</option>
+          <option value="este_mes">📅 Este mes ({mesActual()})</option>
+          <option value="mes_pasado">📅 Mes pasado ({mesAnterior()})</option>
+          {mesesDisponibles
+            .filter((ym) => ym !== mesActual() && ym !== mesAnterior())
+            .map((ym) => (
+              <option key={ym} value={ym}>📅 {ym}</option>
+            ))}
+        </select>
+      }
+    >
+      <Err e={m.error || n.error || r.error || c.error || mant.error} />
+
+      {/* Alertas operativas rápidas */}
+      {stats.cantPendientesDueno > 0 && (
+        <div className="err" style={{ background: '#fefce8', color: '#854d0e', borderLeftColor: '#eab308', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <span>⏳ Tienes <b>{stats.cantPendientesDueno}</b> liquidación(es) pendiente(s) de pago a dueños por <b>{money(stats.montoPendienteDueno)}</b>.</span>
+          <Link to="/liquidaciones" className="btn alt" style={{ fontSize: '12px', padding: '4px 10px' }}>Ver liquidaciones →</Link>
+        </div>
+      )}
+      {localesFlojos.length > 0 && (
+        <div className="err" style={{ background: '#fff7ed', color: '#9a3412', borderLeftColor: '#f97316', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <span>⚠️ <b>{localesFlojos.length}</b> local(es) con bajo rendimiento reciente ({localesFlojos.map((x) => `${x.neg.negocio}: ${money(x.prom)}`).join(', ')}).</span>
+          <Link to="/maquinas" className="btn alt" style={{ fontSize: '12px', padding: '4px 10px' }}>Ver ROI máquinas →</Link>
+        </div>
+      )}
 
       {/* Grid de 4 métricas esenciales limpias en 1 sola fila */}
       <div className="grid dashboard-main-grid">
         <div className={`stat ${stats.balance >= 0 ? 'stat-balance-pos' : 'stat-balance-neg'}`}>
-          <span>⚖️ Balance Real (Ganado − Invertido)</span>
+          <span>⚖️ Balance Real (Caja Neta)</span>
           <b className="stat-balance-value">
             {stats.balance >= 0 ? `+${money(stats.balance)}` : `-${money(Math.abs(stats.balance))}`}
           </b>
@@ -141,20 +226,23 @@ export default function Dashboard() {
 
         <div className="stat hot">
           <span>🚀 Mi Ganancia Neta</span>
-          <b>{money(stats.neta)}</b>
-          <small>{stats.recup.toFixed(1)}% de inversión en máquinas recuperada</small>
+          <b>{money(stats.netaTotal)}</b>
+          <small>
+            {stats.recup.toFixed(1)}% de inversión en máquinas recuperada
+            {stats.gananciaVentaDirecta > 0 ? ` · incluye ${money(stats.gananciaVentaDirecta)} vta. directa` : ''}
+          </small>
         </div>
 
         <Stat
           label="💵 Total Recaudado"
           value={money(stats.recaudoTotal + stats.ingresoVentaDirecta)}
-          sub={`Máquinas ${money(stats.recaudoTotal)} (${r.rows.length} visitas) · Ventas directas ${money(stats.ingresoVentaDirecta)}`}
+          sub={`Máquinas ${money(stats.recaudoTotal)} (${rFiltradas.length} visitas) · Ventas directas ${money(stats.ingresoVentaDirecta)}`}
         />
 
         <Stat
           label="💸 Total Gastos e Inversión"
-          value={money(stats.totalComprado)}
-          sub={`${c.rows.filter((x) => x.tipo !== 'venta_directa').length} compras y gastos registrados`}
+          value={money(stats.totalGastos)}
+          sub={`${stats.cantGastos} compras/gastos${stats.costoMantenimiento > 0 ? ` · mant. ${money(stats.costoMantenimiento)}` : ''}`}
         />
       </div>
 

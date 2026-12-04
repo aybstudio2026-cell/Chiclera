@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Field, Page, formData } from '../components'
-import { COSTO_MAQUINA, hoy, money, sum } from '../lib/calc'
+import { COSTO_MAQUINA, PRODUCTOS_MAQUINA, hoy, money, sum } from '../lib/calc'
 import { exportToExcel } from '../lib/exportExcel'
 import EtiquetasModal from '../components/EtiquetasModal'
 
@@ -42,9 +42,33 @@ export default function Maquinas() {
   }, [m.rows, negociosPorMaquina, revisionesPorNegocio])
 
   const save = async (e) => {
-    const d = formData(e, ['costo'])
+    const d = formData(e, ['costo', 'precio_venta'])
+    const costoUnidadRaw = e.target.elements.costo_unidad?.value
+    d.costo_unidad = costoUnidadRaw !== '' && costoUnidadRaw != null ? Number(costoUnidadRaw) : null
+    d.producto = d.producto || 'Chicles'
+    d.precio_venta = Number(d.precio_venta) || 1
     if (await (ed.id ? m.update(ed.id, d) : m.insert(d))) setEd(null)
   }
+
+  // Detectar locales con bajo rendimiento (instalada, 3+ visitas y promedio últimas 3 visitas < S/ 25)
+  const alertasLocalFlojo = useMemo(() => {
+    return m.rows
+      .filter((x) => x.estado === 'instalada')
+      .map((x) => {
+        const neg = negociosPorMaquina.get(x.id)
+        const rv = neg
+          ? [...(revisionesPorNegocio.get(neg.id) || [])].sort((a, b) => b.fecha.localeCompare(a.fecha))
+          : []
+        if (rv.length < 3) return null
+        const ult3 = rv.slice(0, 3)
+        const promRecaudo = sum(ult3, 'recaudo') / ult3.length
+        if (promRecaudo < 25) {
+          return { maquina: x, negocio: neg, promRecaudo }
+        }
+        return null
+      })
+      .filter(Boolean)
+  }, [m.rows, negociosPorMaquina, revisionesPorNegocio])
 
   // Exportar flota a Excel
   const exportarMaquinasExcel = () => {
@@ -107,6 +131,17 @@ export default function Maquinas() {
     >
       <Err e={m.error} />
 
+      {/* Alerta de locales con bajo rendimiento */}
+      {alertasLocalFlojo.length > 0 && (
+        <div className="err" style={{ background: '#fff7ed', color: '#9a3412', borderLeftColor: '#f97316' }}>
+          <b>⚠️ Alerta de bajo rendimiento ({alertasLocalFlojo.length}):</b>{' '}
+          {alertasLocalFlojo
+            .map((a) => `${a.maquina.codigo} en ${a.negocio?.negocio || 'local'} (prom. ${money(a.promRecaudo)}/visita)`)
+            .join(' · ')}{' '}
+          — considera evaluar una reubicación.
+        </div>
+      )}
+
       {/* Resumen ROI global de toda la flota */}
       {m.rows.length > 0 && (
         <div className="card roi-global-card">
@@ -160,6 +195,32 @@ export default function Maquinas() {
                 <option value="mantenimiento">Mantenimiento</option>
               </select>
             </label>
+            <label>
+              Producto que vende
+              <select name="producto" defaultValue={ed.producto || 'Chicles'}>
+                {PRODUCTOS_MAQUINA.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
+            </label>
+            <Field
+              label="Precio de venta al público (S/)"
+              name="precio_venta"
+              type="number"
+              step="0.10"
+              min="0.10"
+              defaultValue={ed.precio_venta ?? 1}
+              required
+            />
+            <Field
+              label="Costo por unidad (S/ — vacío usa prom. chicles)"
+              name="costo_unidad"
+              type="number"
+              step="0.01"
+              min="0"
+              defaultValue={ed.costo_unidad ?? ''}
+              placeholder="Ej. 0.55 para pelotas"
+            />
             <Field label="Fecha de compra" name="fecha_compra" type="date" defaultValue={ed.fecha_compra || hoy()} />
             <Field label="Notas" name="notas" defaultValue={ed.notas || ''} />
             <div className="acts">
@@ -199,6 +260,9 @@ export default function Maquinas() {
                 const semanasRestantes = promSemanaNeta > 0
                   ? Math.ceil(faltaRecuperar / promSemanaNeta)
                   : null
+                const rvOrd = [...rv].sort((a, b) => b.fecha.localeCompare(a.fecha))
+                const promUlt3 = rvOrd.length >= 3 ? sum(rvOrd.slice(0, 3), 'recaudo') / 3 : null
+                const esLocalFlojo = x.estado === 'instalada' && promUlt3 !== null && promUlt3 < 25
 
                 return (
                   <div key={x.id} className={`maquina-roi-card ${pct >= 100 ? 'paid-off' : ''}`}>
@@ -206,9 +270,14 @@ export default function Maquinas() {
                     <div className="mroi-header">
                       <div>
                         <div className="mroi-codigo">{x.codigo}</div>
-                        <span className={`pill ${x.estado === 'instalada' ? 'ok' : x.estado === 'disponible' ? 'info' : 'warn'}`}>
-                          {x.estado}
-                        </span>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+                          <span className={`pill ${x.estado === 'instalada' ? 'ok' : x.estado === 'disponible' ? 'info' : 'warn'}`}>
+                            {x.estado}
+                          </span>
+                          <span className="pill info" style={{ fontSize: '11px' }}>
+                            {x.producto || 'Chicles'} · {money(x.precio_venta ?? 1)}
+                          </span>
+                        </div>
                       </div>
                       <div className="mroi-pct-circle" style={{
                         borderColor: pct >= 100 ? '#10b981' : pct >= 50 ? '#f59e0b' : '#e0245e',
@@ -269,6 +338,11 @@ export default function Maquinas() {
                     )}
                     {pct >= 100 && (
                       <div className="mroi-eta paid">🏆 ¡Inversión 100% recuperada!</div>
+                    )}
+                    {esLocalFlojo && (
+                      <div style={{ marginTop: '6px', padding: '6px 10px', borderRadius: '8px', background: '#fff7ed', color: '#9a3412', fontSize: '12px', fontWeight: '600', border: '1px solid #fdba74' }}>
+                        ⚠️ Local flojo (prom. {money(promUlt3)} últimas 3 visitas) — evaluar reubicación
+                      </div>
                     )}
 
                     <div className="mroi-actions">

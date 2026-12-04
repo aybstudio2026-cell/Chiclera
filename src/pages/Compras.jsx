@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTable } from '../hooks/useTable'
 import { Err, Field, Page, formData } from '../components'
-import { CHICLES_BOLSA, COSTO_BOLSA, COSTO_MAQUINA, COSTO_UNITARIO_CHICLE, hoy, money, sum } from '../lib/calc'
+import { CHICLES_BOLSA, COSTO_BOLSA, COSTO_MAQUINA, calcCostoUnitarioChicle, hoy, money, sum } from '../lib/calc'
 import { exportToExcel } from '../lib/exportExcel'
 
 const TIPOS_GASTO = [
@@ -13,6 +13,7 @@ const TIPOS_GASTO = [
   { id: 'repuesto', label: '🔧 Repuesto o arreglo', icon: '🔧', badge: 'muted' },
   { id: 'otro', label: '🧾 Otro gasto operativo', icon: '🧾', badge: 'muted' },
   { id: 'venta_directa', label: '💵 Venta directa (vecinos / en casa)', icon: '💵', badge: 'ok' },
+  { id: 'merma', label: '🗑️ Merma / Muestras de chicles', icon: '🗑️', badge: 'warn' },
 ]
 
 const nextCode = (rows) =>
@@ -101,9 +102,14 @@ export default function Compras() {
       payload.codigo = null
       payload.cantidad = chiclesVendidos
       payload.unidades = chiclesVendidos
-      // costo_total negativo = ingreso (lo almacenamos negativo para diferenciarlo de gastos)
-      // En realidad lo guardamos POSITIVO pero lo tratamos como ingreso en el inventario
       payload.costo_total = ingreso
+      payload.notas = d.get('notas') || ''
+    } else if (tipo === 'merma') {
+      const chiclesMerma = Number(d.get('chicles_merma')) || 0
+      payload.codigo = null
+      payload.cantidad = chiclesMerma
+      payload.unidades = chiclesMerma
+      payload.costo_total = 0
       payload.notas = d.get('notas') || ''
     } else {
       // envio, accesorio, repuesto, otro
@@ -130,7 +136,8 @@ export default function Compras() {
   // Métricas de resumen de gastos
   const stats = useMemo(() => {
     const rows = c.rows
-    const totalGastos = sum(rows.filter((x) => x.tipo !== 'venta_directa'), 'costo_total')
+    const costoUnitario = calcCostoUnitarioChicle(rows)
+    const totalGastos = sum(rows.filter((x) => !['venta_directa', 'merma'].includes(x.tipo)), 'costo_total')
     const gastoMaquinas = sum(rows.filter((x) => x.tipo === 'maquina'), 'costo_total')
     const comprasChicles = rows.filter((x) => x.tipo === 'chicles')
     const gastoChicles = sum(comprasChicles, 'costo_total')
@@ -139,15 +146,19 @@ export default function Compras() {
       const cant = Number(x.cantidad) || 0
       return acc + (cant > 50 ? cant : cant * CHICLES_BOLSA)
     }, 0)
-    const otrosGastos = sum(rows.filter((x) => !['maquina', 'chicles', 'venta_directa'].includes(x.tipo)), 'costo_total')
+    const otrosGastos = sum(rows.filter((x) => !['maquina', 'chicles', 'venta_directa', 'merma'].includes(x.tipo)), 'costo_total')
 
     // Ventas directas: son INGRESOS (no gastos). costo_total = dinero cobrado, unidades = chicles entregados
     const ventas = rows.filter((x) => x.tipo === 'venta_directa')
     const ingresoVentas = sum(ventas, 'costo_total')
-    const chiclesVendidos = sum(ventas, 'unidades')
-    const gananciaVentas = ingresoVentas - chiclesVendidos * COSTO_UNITARIO_CHICLE
+    const chiclesVendidos = ventas.reduce((acc, x) => acc + Number(x.unidades || x.cantidad || 0), 0)
+    const gananciaVentas = ingresoVentas - chiclesVendidos * costoUnitario
 
-    return { totalGastos, gastoMaquinas, gastoChicles, totalChiclesComprados, otrosGastos, ingresoVentas, chiclesVendidos, gananciaVentas }
+    // Mermas / muestras: descuentan stock sin sumar gasto doble
+    const mermas = rows.filter((x) => x.tipo === 'merma')
+    const chiclesMerma = mermas.reduce((acc, x) => acc + Number(x.unidades || x.cantidad || 0), 0)
+
+    return { totalGastos, gastoMaquinas, gastoChicles, totalChiclesComprados, otrosGastos, ingresoVentas, chiclesVendidos, gananciaVentas, chiclesMerma, costoUnitario }
   }, [c.rows])
 
   // Lista filtrada
@@ -172,10 +183,16 @@ export default function Compras() {
           }
           if (r.tipo === 'maquina') return `Máquina ${r.codigo}`
           if (r.tipo === 'venta_directa') return `${r.unidades || r.cantidad} chicles vendidos (ingreso)`
+          if (r.tipo === 'merma') return `${r.unidades || r.cantidad} chicles merma/muestra`
           return r.codigo ? `Para máq. ${r.codigo}` : 'General'
         }
       },
-      { key: 'costo_total', label: 'Total Pagado (S/)', transform: (v) => Number(v || 0).toFixed(2) },
+      { key: 'movimiento', label: 'Tipo Movimiento', transform: (_, r) => (r.tipo === 'venta_directa' ? 'Ingreso' : r.tipo === 'merma' ? 'Merma' : 'Gasto') },
+      { key: 'costo_total', label: 'Monto (S/)', transform: (v, r) => {
+        const num = Number(v || 0).toFixed(2)
+        if (r.tipo === 'merma') return '0.00'
+        return r.tipo === 'venta_directa' ? `+${num}` : `-${num}`
+      }},
       { key: 'notas', label: 'Notas / Proveedor' },
     ]
     exportToExcel({
@@ -228,6 +245,12 @@ export default function Compras() {
             <b style={{ color: '#059669' }}>
               +{money(stats.ingresoVentas)} <small>({stats.chiclesVendidos.toLocaleString()} u. · ganancia {money(stats.gananciaVentas)})</small>
             </b>
+          </div>
+        )}
+        {stats.chiclesMerma > 0 && (
+          <div className="ideas-summary-chip">
+            <span>🗑️ Mermas / muestras:</span>
+            <b style={{ color: '#b45309' }}>-{stats.chiclesMerma.toLocaleString()} u.</b>
           </div>
         )}
       </div>
@@ -378,7 +401,27 @@ export default function Compras() {
             </div>
           )}
 
-          {!['maquina', 'chicles', 'venta_directa'].includes(tipo) && (
+          {tipo === 'merma' && (
+            <div style={{ background: '#fffbeb', padding: '14px', borderRadius: '12px', border: '1px solid #fde68a', marginBottom: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '10px' }}>
+                <Field
+                  label="Chicles dados de baja (unidades)"
+                  name="chicles_merma"
+                  type="number"
+                  min="1"
+                  defaultValue={ed?.unidades ?? ''}
+                  placeholder="Ej. 15"
+                  required
+                />
+                <Field label="Fecha" name="fecha" type="date" defaultValue={ed?.fecha || hoy()} required />
+              </div>
+              <div style={{ fontSize: '12px', color: '#92400e' }}>
+                💡 Descuenta estos chicles del almacén por daño, humedad o muestras regaladas (sin duplicar gasto porque ya los pagaste al comprar la bolsa).
+              </div>
+            </div>
+          )}
+
+          {!['maquina', 'chicles', 'venta_directa', 'merma'].includes(tipo) && (
             <div style={{ background: '#fdf8f6', padding: '14px', borderRadius: '12px', border: '1px solid #fed7aa', marginBottom: '14px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '10px' }}>
                 <Field
@@ -411,7 +454,7 @@ export default function Compras() {
           {/* Campo de notas / detalle compartido */}
           <div style={{ marginBottom: '14px' }}>
             <Field
-              label={tipo === 'chicles' ? 'Notas o proveedor (opcional)' : tipo === 'venta_directa' ? 'Comprador / nota (opcional)' : 'Detalle o concepto del gasto'}
+              label={tipo === 'chicles' ? 'Notas o proveedor (opcional)' : tipo === 'venta_directa' ? 'Comprador / nota (opcional)' : tipo === 'merma' ? 'Motivo de la merma o muestra' : 'Detalle o concepto del gasto'}
               name="notas"
               defaultValue={ed?.notas || ''}
               placeholder={
@@ -423,9 +466,11 @@ export default function Compras() {
                       ? 'Ej. Cambio de cerradura tubular y 2 llaves'
                       : tipo === 'venta_directa'
                         ? 'Ej. Vecina Rosa, bolsa de 50 chicles'
-                        : tipo === 'chicles'
-                          ? 'Ej. Distribuidora Mayorista, lote con vencimiento 2027'
-                          : 'Ej. Pasajes, artículos de limpieza, etc.'
+                        : tipo === 'merma'
+                          ? 'Ej. Chicles pegados por calor / muestras para bodeguero'
+                          : tipo === 'chicles'
+                            ? 'Ej. Distribuidora Mayorista, lote con vencimiento 2027'
+                            : 'Ej. Pasajes, artículos de limpieza, etc.'
               }
               required={!['maquina', 'chicles', 'venta_directa'].includes(tipo)}
             />
@@ -433,7 +478,7 @@ export default function Compras() {
 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <button type="submit" className="btn" style={{ fontWeight: '700' }}>
-              {ed ? '💾 Guardar Cambios' : tipo === 'venta_directa' ? '💵 Registrar Venta' : '💸 Registrar Gasto'}
+              {ed ? '💾 Guardar Cambios' : tipo === 'venta_directa' ? '💵 Registrar Venta' : tipo === 'merma' ? '🗑️ Registrar Merma' : '💸 Registrar Gasto'}
             </button>
             {ed && (
               <button type="button" className="btn alt" onClick={cancelarEdicion}>
@@ -507,6 +552,8 @@ export default function Compras() {
                         <b>Máquina {x.codigo}</b>
                       ) : x.tipo === 'venta_directa' ? (
                         <b>{Number(x.unidades || x.cantidad || 0).toLocaleString()} chicles vendidos</b>
+                      ) : x.tipo === 'merma' ? (
+                        <b style={{ color: '#b45309' }}>-{Number(x.unidades || x.cantidad || 0).toLocaleString()} chicles (merma/muestra)</b>
                       ) : (
                         <span>
                           {x.codigo ? <b>[Máq. {x.codigo}] </b> : ''}
@@ -517,13 +564,15 @@ export default function Compras() {
                     <td className="n">
                       {x.tipo === 'venta_directa' ? (
                         <b style={{ color: '#059669' }}>+{money(x.costo_total)}</b>
+                      ) : x.tipo === 'merma' ? (
+                        <span style={{ color: '#94a3b8' }}>—</span>
                       ) : (
                         <b style={{ color: 'var(--berry)' }}>{money(x.costo_total)}</b>
                       )}
                     </td>
                     <td>
                       <span style={{ fontSize: '12px', color: '#475569' }}>
-                        {x.tipo === 'chicles' || x.tipo === 'maquina' || x.tipo === 'venta_directa' ? (x.notas || '—') : (x.codigo ? `Asignado a ${x.codigo}` : 'General')}
+                        {['chicles', 'maquina', 'venta_directa', 'merma'].includes(x.tipo) ? (x.notas || '—') : (x.codigo ? `Asignado a ${x.codigo}` : 'General')}
                       </span>
                     </td>
                     <td>

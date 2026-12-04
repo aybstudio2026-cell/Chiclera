@@ -9,6 +9,9 @@ create table chiclera.maquinas (
   codigo text unique not null check (codigo ~ '^CH[0-9]{3,}$'),
   costo numeric(10,2) not null default 310,
   estado text not null default 'disponible' check (estado in ('disponible','instalada','mantenimiento')),
+  producto text not null default 'Chicles',
+  precio_venta numeric(10,2) not null default 1.00,
+  costo_unidad numeric(10,4),
   fecha_compra date default current_date,
   notas text,
   created_at timestamptz not null default now()
@@ -25,6 +28,7 @@ create table chiclera.negocios (
   maquina_id uuid unique references chiclera.maquinas(id) on delete set null,
   fecha_instalacion date not null default current_date,
   chicles_iniciales int not null default 0,
+  es_propio boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -34,16 +38,18 @@ create table chiclera.revisiones (
   fecha date not null default current_date,
   recaudo numeric(10,2) not null,                      -- dinero sacado de la máquina
   inversion_chicles numeric(10,2) not null default 0,  -- costo de los chicles repuestos
-  porcentaje_dueno numeric(5,2) not null,              -- 10 / 15 / 20 según el mes
+  porcentaje_dueno numeric(5,2) not null,              -- 0 / 10 / 15 / 20 según el mes
   ganancia numeric(10,2) not null,                     -- recaudo - inversion_chicles
   parte_dueno numeric(10,2) not null,
   ganancia_neta numeric(10,2) not null,                -- lo que te queda a ti
+  pagado boolean not null default true,
+  metodo_pago text,
   created_at timestamptz not null default now()
 );
 
 create table chiclera.compras (
   id uuid primary key default gen_random_uuid(),
-  tipo text not null check (tipo in ('maquina','chicles','envio','accesorio','repuesto','otro')),
+  tipo text not null check (tipo in ('maquina','chicles','envio','accesorio','repuesto','otro','venta_directa','merma')),
   codigo text,
   cantidad int not null default 1 check (cantidad > 0),
   unidades int,                                       -- cantidad exacta de chicles recibidos (ej: 515)
@@ -134,6 +140,17 @@ end $$;
 --
 -- 7) Si ya tenías la base de datos y quieres agregar la columna de chicles iniciales al instalar una máquina:
 --    alter table chiclera.negocios add column if not exists chicles_iniciales int not null default 0;
+--
+-- 8) Para máquinas propias en casa, ventas directas, mermas, estado de pago en liquidaciones y múltiples productos:
+--    alter table chiclera.negocios add column if not exists es_propio boolean not null default false;
+--    alter table chiclera.revisiones add column if not exists pagado boolean not null default true;
+--    alter table chiclera.revisiones add column if not exists metodo_pago text;
+--    alter table chiclera.maquinas add column if not exists producto text not null default 'Chicles';
+--    alter table chiclera.maquinas add column if not exists precio_venta numeric(10,2) not null default 1.00;
+--    alter table chiclera.maquinas add column if not exists costo_unidad numeric(10,4);
+--    alter table chiclera.compras drop constraint if exists compras_tipo_check;
+--    alter table chiclera.compras add constraint compras_tipo_check
+--      check (tipo in ('maquina','chicles','envio','accesorio','repuesto','otro','venta_directa','merma'));
 
 
 
